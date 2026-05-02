@@ -1,0 +1,13 @@
+# Local secrets
+.env
+
+# Persistent runtime data
+data/
+*.log
+
+# Editor / OS noise
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

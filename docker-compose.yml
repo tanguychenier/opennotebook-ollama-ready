@@ -1,0 +1,76 @@
+# ----------------------------------------------------------------------------
+# Open Notebook + Speaches (TTS/STT) + SurrealDB — Docker stack
+#
+# This stack uses YOUR host Ollama (no Ollama container) for chat + embeddings.
+# Speaches runs locally for TTS (Kokoro) and STT (Whisper).
+#
+# 1.  Make sure Ollama runs on the host:    ollama serve   (or its tray app)
+# 2.  Copy .env.example to .env and adjust if needed.
+# 3.  ./start.ps1   (or ./start.sh)
+#     The script generates an encryption key, brings up the stack, pulls
+#     models on host Ollama and inside Speaches, then seeds the Open
+#     Notebook database via its REST API so you can chat immediately.
+# 4.  Open http://localhost:8502 — ready to use, no Settings click required.
+# ----------------------------------------------------------------------------
+
+services:
+
+  # --------------------------------------------------------------------------
+  # SurrealDB — Open Notebook's primary store (notes, sources, vectors)
+  # --------------------------------------------------------------------------
+  surrealdb:
+    image: surrealdb/surrealdb:v2
+    container_name: on-surrealdb
+    command: start --log info --user ${SURREAL_USER:-root} --pass ${SURREAL_PASSWORD:-root} rocksdb:/mydata/mydatabase.db
+    user: root
+    volumes:
+      - ./data/surrealdb:/mydata
+    environment:
+      - SURREAL_EXPERIMENTAL_GRAPHQL=true
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Speaches — local OpenAI-compatible TTS (Kokoro) + STT (Whisper).
+  # Free, fully offline. CPU build by default; switch to ":latest-cuda" if
+  # your machine has an NVIDIA GPU and you want hardware acceleration.
+  # --------------------------------------------------------------------------
+  speaches:
+    image: ${SPEACHES_IMAGE:-ghcr.io/speaches-ai/speaches:latest-cpu}
+    container_name: on-speaches
+    ports:
+      - "${SPEACHES_PORT:-8969}:8000"
+    volumes:
+      - speaches_models:/home/ubuntu/.cache/huggingface
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Open Notebook — the actual app (web UI on 8502, REST API on 5055)
+  # --------------------------------------------------------------------------
+  open_notebook:
+    image: lfnovo/open_notebook:v1-latest
+    container_name: on-app
+    ports:
+      - "${OPEN_NOTEBOOK_UI_PORT:-8502}:8502"
+      - "${OPEN_NOTEBOOK_API_PORT:-5055}:5055"
+    extra_hosts:
+      # Linux compatibility for host.docker.internal (no-op on Windows/macOS)
+      - "host.docker.internal:host-gateway"
+    environment:
+      - OPEN_NOTEBOOK_ENCRYPTION_KEY=${OPEN_NOTEBOOK_ENCRYPTION_KEY:?Set OPEN_NOTEBOOK_ENCRYPTION_KEY in .env}
+      - SURREAL_URL=ws://surrealdb:8000/rpc
+      - SURREAL_USER=${SURREAL_USER:-root}
+      - SURREAL_PASSWORD=${SURREAL_PASSWORD:-root}
+      - SURREAL_NAMESPACE=open_notebook
+      - SURREAL_DATABASE=open_notebook
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OPEN_NOTEBOOK_EMBEDDING_BATCH_SIZE=${OPEN_NOTEBOOK_EMBEDDING_BATCH_SIZE:-16}
+    volumes:
+      - ./data/open_notebook:/app/data
+    depends_on:
+      - surrealdb
+      - speaches
+    restart: unless-stopped
+
+volumes:
+  speaches_models:
+    name: open-notebook-speaches-models
